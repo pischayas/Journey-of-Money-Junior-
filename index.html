@@ -122,10 +122,10 @@ window.FBX=(()=>{
  const col=p=>{const r=rdb.ref(base()+p);return{onSnapshot:(cb,err)=>{const f=s=>{const docs=[];s.forEach(c=>{docs.push(wrap(c))});cb({docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false}})};r.on('value',f,e=>fail(err,e));return()=>r.off('value',f)}}};
  const db={doc,collection:col};
  const user={id:()=>uidP,isOwner:async()=>{const u=await uidP;const s=await rdb.ref(base()+'host').get();return s.val()===u},canEdit:async()=>false,can:async()=>true};
- async function createRoom(){const u=await uidP;const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+ async function createRoom(){let last=null;const u=await uidP;const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for(let t=0;t<8;t++){let c='';for(let i=0;i<5;i++)c+=A[Math.floor(Math.random()*A.length)];
-   try{await rdb.ref('rooms/'+c+'/host').set(u);return c}catch(e){}}
-  throw new Error('สร้างห้องไม่สำเร็จ')}
+   try{await rdb.ref('rooms/'+c+'/host').set(u);return c}catch(e){last=e;if(/permission/i.test(String(e&&(e.code||e.message))))break}}
+  throw last||new Error('สร้างห้องไม่สำเร็จ')}
  if(ok&&ROOM&&uidP)window.claude={use:async n=>{await uidP;return n==='db'?db:n==='user'?user:null}};
  return{ok:!!(ok&&uidP),why,ROOM,createRoom,joinUrl:()=>location.origin+location.pathname+'?room='+ROOM};
 })();
@@ -342,7 +342,7 @@ function modal(h){$('#modal').innerHTML=h?`<div class="ov" data-a="close"><div c
 /* ========= actions ========= */
 const val=id=>{const e=$('#'+id);return e?e.value:''};
 const A={
- mkroom(){const el=document.querySelector('[data-a=mkroom]');if(el){el.disabled=true;el.textContent='กำลังสร้างห้อง…'}FBX.createRoom().then(c=>{location.href=location.pathname+'?room='+c}).catch(()=>{toast('สร้างห้องไม่สำเร็จ ตรวจสอบการตั้งค่า Firebase');if(el){el.disabled=false;el.textContent='สร้างห้องใหม่'}})},
+ mkroom(){const el=document.querySelector('[data-a=mkroom]');if(el){el.disabled=true;el.textContent='กำลังสร้างห้อง…'}FBX.createRoom().then(c=>{location.href=location.pathname+'?room='+c}).catch(e=>{const m=String(e&&(e.code||e.message)||e);toast(/operation-not-allowed|admin-restricted/i.test(m)?'ยังไม่ได้เปิด Anonymous ใน Firebase Authentication':/permission/i.test(m)?'กฎฐานข้อมูล (Rules) ยังไม่ถูกต้อง หรือยังไม่ได้กด Publish':/unauthorized-domain|referer|referrer/i.test(m)?'ยังไม่ได้เพิ่มโดเมน github.io ใน Authorized domains':'สร้างห้องไม่สำเร็จ: '+m.slice(0,80));if(el){el.disabled=false;el.textContent='สร้างห้องใหม่'}})},
  joinroom(){const c=val('rc').toUpperCase().replace(/[^A-Z0-9]/g,'');if(c.length<4)return toast('ใส่รหัสห้องให้ครบ');location.href=location.pathname+'?room='+c},
  leaveroom(){location.href=location.pathname},
  newroom(){S={v:(S&&S.v||0)+1,gid:Date.now().toString(36),scr:'lobby',dur:10,evs:pickEvs(),mix:false};put();render()},
