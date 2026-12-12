@@ -101,7 +101,7 @@ input[type=text]{width:100%;background:var(--pn2);border:2px solid var(--ln);bor
 .qrfull .qrbox{width:min(62vh,90%);max-width:none;margin:0 auto 12px}
 </style>
 
-<script src="config.js"></script>
+<script>document.write('<script src="config.js?v='+Date.now()+'"><\/script>')</script>
 <script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-database-compat.js"></script>
@@ -111,9 +111,9 @@ window.FBX=(()=>{
  const cfg=window.FIREBASE_CONFIG||{};
  const ok=!!(window.firebase&&cfg.apiKey&&cfg.databaseURL&&!/ใส่|YOUR|xxx/i.test(cfg.apiKey));
  const ROOM=(new URLSearchParams(location.search).get('room')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);
- let rdb,uidP;
+ let rdb,uidP,why=!window.firebase?'sdk':!ok?'config':'';
  if(ok){try{firebase.initializeApp(cfg);const auth=firebase.auth();rdb=firebase.database();
-  uidP=new Promise((res,rej)=>{const un=auth.onAuthStateChanged(u=>{if(u){un();res(u.uid)}});auth.signInAnonymously().catch(rej)})}catch(e){console.error(e)}}
+  uidP=new Promise((res,rej)=>{const un=auth.onAuthStateChanged(u=>{if(u){un();res(u.uid)}});auth.signInAnonymously().catch(rej)})}catch(e){console.error(e);why='init:'+(e&&e.message||e)}}
  const base=()=>'rooms/'+ROOM+'/';
  const wrap=s=>{let v=null;const raw=s.val();if(raw&&typeof raw.j==='string'){try{v=JSON.parse(raw.j)}catch(e){}}return{id:s.key,exists:v!=null,data:()=>v,metadata:{fromCache:false,hasPendingWrites:false}}};
  const fail=(err,e)=>err&&err({code:'unavailable',message:String(e&&e.message||e)});
@@ -127,7 +127,7 @@ window.FBX=(()=>{
    try{await rdb.ref('rooms/'+c+'/host').set(u);return c}catch(e){}}
   throw new Error('สร้างห้องไม่สำเร็จ')}
  if(ok&&ROOM&&uidP)window.claude={use:async n=>{await uidP;return n==='db'?db:n==='user'?user:null}};
- return{ok:!!(ok&&uidP),ROOM,createRoom,joinUrl:()=>location.origin+location.pathname+'?room='+ROOM};
+ return{ok:!!(ok&&uidP),why,ROOM,createRoom,joinUrl:()=>location.origin+location.pathname+'?room='+ROOM};
 })();
 </script>
 <script>/*! qrcode-generator 1.4.4 · (c) Kazuhiko Arase · MIT License */
@@ -330,7 +330,7 @@ function render(){
   else if(S.scr==='end')h=`<div class="sg">${sPlay()}</div>`+summary();
   else h=`<div class="sg">${sPlay()}</div>`}
  $('#app').innerHTML=(netNote?`<p class="note">${esc(netNote)}</p>`:'')+h}
-const sJoinSolo=()=>`<div class="sg">${FBX.ok?`<div class="panel"><h1 style="font-size:30px">ภารกิจ<span style="color:var(--yl)">นักออมอวกาศ</span></h1><p class="lead" style="margin:8px 0 14px">เกมการเงิน 10 นาที แข่งกันทั้งห้องจากมือถือของตัวเอง</p><p style="margin:0 0 6px;font-weight:600">นักเรียน: ใส่รหัสห้อง</p><input type="text" id="rc" maxlength="8" placeholder="เช่น K7M2Q" style="text-transform:uppercase" aria-label="รหัสห้อง"><button class="btn y" data-a="joinroom" style="width:100%;margin-top:10px;font-size:20px">เข้าห้อง</button><p style="margin:18px 0 6px;font-weight:600">ครู: สร้างห้องแข่ง</p><button class="btn t" data-a="mkroom" style="width:100%">สร้างห้องใหม่</button></div>`:`<div class="panel"><p class="note">${FBX.ROOM?'เชื่อมต่อห้องแข่งไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วโหลดหน้าใหม่':'ยังไม่ได้ตั้งค่า Firebase ในไฟล์ config.js จึงเล่นได้แบบคนเดียว'}</p></div>`}<div class="panel"><p class="note">หรือเล่นคนเดียว (ไม่ได้แข่งกับใคร)</p><label>ชื่อเล่น<input type="text" id="jn" maxlength="16"></label><button class="btn y" data-a="solojoin" style="width:100%;margin-top:12px">เริ่มเล่น</button></div>${howH()}</div>`;
+const sJoinSolo=()=>`<div class="sg">${FBX.ok?`<div class="panel"><h1 style="font-size:30px">ภารกิจ<span style="color:var(--yl)">นักออมอวกาศ</span></h1><p class="lead" style="margin:8px 0 14px">เกมการเงิน 10 นาที แข่งกันทั้งห้องจากมือถือของตัวเอง</p><p style="margin:0 0 6px;font-weight:600">นักเรียน: ใส่รหัสห้อง</p><input type="text" id="rc" maxlength="8" placeholder="เช่น K7M2Q" style="text-transform:uppercase" aria-label="รหัสห้อง"><button class="btn y" data-a="joinroom" style="width:100%;margin-top:10px;font-size:20px">เข้าห้อง</button><p style="margin:18px 0 6px;font-weight:600">ครู: สร้างห้องแข่ง</p><button class="btn t" data-a="mkroom" style="width:100%">สร้างห้องใหม่</button></div>`:`<div class="panel"><p class="note">${FBX.why==='sdk'?'โหลดระบบ Firebase ไม่ได้ อินเทอร์เน็ตอาจหลุด หรือเครือข่ายบล็อก gstatic.com ลองเปลี่ยนเน็ตแล้วโหลดหน้าใหม่':FBX.why==='config'?'ยังไม่ได้ตั้งค่า Firebase ในไฟล์ config.js หรือเบราว์เซอร์ยังจำไฟล์เก่าไว้ ลองเปิดในแท็บไม่ระบุตัวตน':FBX.why?'Firebase เริ่มทำงานไม่ได้: '+esc(FBX.why.slice(5))+' ตรวจค่าใน config.js':'เชื่อมต่อห้องแข่งไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วโหลดหน้าใหม่'} จึงเล่นได้แบบคนเดียว</p></div>`}<div class="panel"><p class="note">หรือเล่นคนเดียว (ไม่ได้แข่งกับใคร)</p><label>ชื่อเล่น<input type="text" id="jn" maxlength="16"></label><button class="btn y" data-a="solojoin" style="width:100%;margin-top:12px">เริ่มเล่น</button></div>${howH()}</div>`;
 document.addEventListener('focusout',()=>setTimeout(()=>{if(dirty)render()},0));
 setInterval(()=>{
  const c=$('#clk');if(c&&S&&S.scr==='play'&&!PREV){const l=left();c.textContent=mmss(l);c.classList.toggle('end',l<=30)}
