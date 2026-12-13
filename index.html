@@ -20,6 +20,7 @@ h1,h2,h3{line-height:1.1;margin:0}
 header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px clamp(14px,3vw,32px);background:#10143fcc;border-bottom:1px solid var(--ln)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px;line-height:1.05}.logo small{display:block;font-size:13px;color:var(--yl);font-weight:500}
 .hr{margin-left:auto;display:flex;gap:10px;align-items:center}
+.snd{display:inline-flex;align-items:center;gap:5px;background:#0005;border:2px solid var(--ln);border-radius:999px;padding:4px 12px;min-height:40px;cursor:pointer;font-weight:600;font-size:14px;color:var(--mut)}.snd.on{color:var(--ink);border-color:var(--tl)}.snd:focus-visible{outline:3px solid var(--yl)}
 .clock{font-size:22px;font-weight:700;color:var(--yl);background:#0006;padding:4px 14px;border-radius:14px;min-width:92px;text-align:center}.clock.end{color:var(--rd);animation:bl 1s infinite}@keyframes bl{50%{opacity:.5}}
 main{max-width:1240px;margin:0 auto;padding:18px clamp(12px,3vw,32px) 60px}
 .panel{background:var(--pn);border:2px solid var(--ln);border-radius:24px;padding:clamp(16px,2.5vw,26px)}
@@ -139,6 +140,60 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Math.round(n).toLocaleString('en-US')+' C';
 const clone=o=>JSON.parse(JSON.stringify(o));
+/* ========= sound: everything synthesized with Web Audio, no audio files ========= */
+const SND=(()=>{
+ let ctx=null,master,mG,sG,noise=null,cur=null,step=0,nextT=0,timer=null,pv={scr:undefined,np:-1,lead:null,tick:null};
+ let pref=null;try{pref=JSON.parse(localStorage.getItem('mpj-snd'))}catch(e){}
+ const on=()=>({m:pref&&pref.m!=null?pref.m:ROLE==='host',s:pref&&pref.s!=null?pref.s:true});
+ const savePref=p=>{pref=p;try{localStorage.setItem('mpj-snd',JSON.stringify(p))}catch(e){}};
+ const mtof=m=>440*Math.pow(2,(m-69)/12);
+ function init(){if(ctx)return true;try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;ctx=new AC();
+  master=ctx.createGain();master.gain.value=.9;master.connect(ctx.destination);
+  mG=ctx.createGain();mG.gain.value=.16;mG.connect(master);sG=ctx.createGain();sG.gain.value=.55;sG.connect(master);
+  const b=ctx.createBuffer(1,ctx.sampleRate*.3,ctx.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;noise=b;return true}catch(e){ctx=null;return false}}
+ function unlock(){if(!init())return;if(ctx.state==='suspended')ctx.resume().catch(()=>{});apply()}
+ function tone(f,t,d,type,g,dest,to){const o=ctx.createOscillator(),a=ctx.createGain();o.type=type||'square';o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+  a.gain.setValueAtTime(0,t);a.gain.linearRampToValueAtTime(g,t+.008);a.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(a);a.connect(dest||sG);o.start(t);o.stop(t+d+.05)}
+ function hit(t,d,g,hp,dest){const s=ctx.createBufferSource(),f=ctx.createBiquadFilter(),a=ctx.createGain();s.buffer=noise;f.type='highpass';f.frequency.value=hp;
+  a.gain.setValueAtTime(g,t);a.gain.exponentialRampToValueAtTime(.0001,t+d);s.connect(f);f.connect(a);a.connect(dest||mG);s.start(t);s.stop(t+d+.02)}
+ const FX={
+  tap:t=>tone(700,t,.06,'triangle',.18),
+  coin:t=>{tone(988,t,.08,'square',.16);tone(1319,t+.08,.28,'square',.16)},
+  star:t=>[784,988,1175,1568,2093].forEach((f,i)=>tone(f,t+i*.06,.22,'triangle',.2)),
+  bad:t=>{tone(330,t,.18,'sawtooth',.14,null,220);tone(220,t+.16,.4,'sawtooth',.14,null,110)},
+  chime:t=>{tone(1568,t,.35,'sine',.16);tone(2349,t+.06,.4,'sine',.1)},
+  pop:t=>tone(420,t,.12,'triangle',.25,null,900),
+  tick:t=>tone(1400,t,.035,'square',.1),
+  lead:t=>{tone(880,t,.1,'triangle',.18);tone(1175,t+.1,.18,'triangle',.18)},
+  start:t=>{[523,659,784].forEach((f,i)=>tone(f,t+i*.14,.12,'square',.18));tone(1047,t+.42,.5,'square',.2)},
+  win:t=>{[[523,0],[659,.12],[784,.24],[1047,.36],[784,.6],[1047,.72]].forEach(([f,d])=>tone(f,t+d,d>.5?.6:.14,'square',.18));[262,330,392].forEach(f=>tone(f,t+.72,.8,'triangle',.12))}};
+ function fx(n){if(!on().s||!ctx||ctx.state!=='running'||!FX[n])return;FX[n](ctx.currentTime+.01)}
+ /* three looping tunes, 16 steps per bar, one chord per bar */
+ const TR={
+  calm:{bpm:88,w:'triangle',prog:[[60,64,67,71],[57,60,64,67],[53,57,60,64],[55,59,62,65]],arp:2,bass:8,drum:0,lead:null},
+  play:{bpm:132,w:'square',prog:[[57,60,64],[53,57,60],[48,52,55],[55,59,62]],arp:1,bass:2,drum:1,
+   lead:[69,0,72,0,76,0,74,72,69,0,67,0,69,0,0,0,65,0,69,0,72,0,74,0,72,69,67,0,64,0,0,0,60,0,64,0,67,0,72,0,71,0,67,0,64,0,0,0,62,0,65,0,69,0,71,72,74,0,71,0,67,0,0,0]},
+  party:{bpm:116,w:'square',prog:[[60,64,67],[55,59,62],[57,60,64],[53,57,60]],arp:1,bass:4,drum:1,
+   lead:[72,0,76,0,79,0,76,0,74,0,72,0,74,76,0,0,71,0,74,0,79,0,74,0,72,0,71,0,72,0,0,0,69,0,72,0,76,0,72,0,71,0,69,0,71,72,0,0,65,0,69,0,72,0,77,0,76,0,74,0,72,0,0,0]}};
+ function play(n,t){const T=TR[cur];if(!T)return;const bar=Math.floor(n/16)%T.prog.length,s=n%16,ch=T.prog[bar],dur=60/T.bpm/4;
+  if(s%T.arp===0)tone(mtof(ch[(s/T.arp)%ch.length]+12),t,dur*T.arp*.9,T.w,.22,mG);
+  if(s%T.bass===0)tone(mtof(ch[0]-12),t,dur*T.bass*.8,'triangle',.5,mG);
+  if(T.lead){const m=T.lead[n%T.lead.length];if(m)tone(mtof(m),t,dur*1.6,'square',.2,mG)}
+  if(T.drum){if(s%8===0)tone(150,t,.18,'sine',.9,mG,40);if(s%8===4)hit(t,.12,.35,1500);if(s%2===1)hit(t,.03,.12,7000)}}
+ function sched(){if(!ctx||!cur)return;const T=TR[cur];while(nextT<ctx.currentTime+.15){play(step,nextT);nextT+=60/T.bpm/4;step++}}
+ function setTrack(n){if(n===cur)return;cur=n;step=0;if(ctx)nextT=ctx.currentTime+.05}
+ function apply(){if(!ctx)return;const want=on().m;if(want&&!timer){nextT=ctx.currentTime+.05;timer=setInterval(sched,25)}if(!want&&timer){clearInterval(timer);timer=null}}
+ function sync(){
+  const scr=PREV?'prev':S?S.scr:null;
+  setTrack(scr==='play'||scr==='prev'?'play':scr==='end'?'party':'calm');apply();
+  if(pv.scr!==undefined&&scr!==pv.scr){if(scr==='play'&&ROLE!=='host')fx('start');if(scr==='end')fx('win')}pv.scr=scr;
+  if(ROLE==='host'&&S&&!PREV){const n=players().length;if(S.scr==='lobby'&&pv.np>=0&&n>pv.np)fx('pop');pv.np=n;
+   if(S.scr==='play'){const L=ranked(),id=L[0]&&L[0].id;if(pv.lead&&id&&id!==pv.lead)fx('lead');pv.lead=id}else pv.lead=null}}
+ function second(l){if(l!=null&&l>0&&l<=10&&l!==pv.tick){pv.tick=l;fx('tick')}}
+ function toggle(k){const o=on();o[k]=!o[k];savePref(o);unlock();apply();if(k==='s'&&o.s)fx('tap')}
+ const btns=()=>{const o=on();return `<button class="snd ${o.m?'on':''}" data-a="snd" data-v="m" aria-pressed="${o.m}" aria-label="เพลง">♪ ${o.m?'เพลง':'ปิดเพลง'}</button><button class="snd ${o.s?'on':''}" data-a="snd" data-v="s" aria-pressed="${o.s}" aria-label="เสียงเอฟเฟกต์"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2z" fill="currentColor"/>${o.s?'<path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6 6 0 0 1 0 9" stroke="currentColor" stroke-width="1.5" fill="none"/>':'<path d="M11 6l4 4M15 6l-4 4" stroke="currentColor" stroke-width="1.5"/>'}</svg> ${o.s?'เสียง':'ปิดเสียง'}</button>`};
+ return{unlock,fx,sync,second,toggle,btns}})();
+
 const ART_URL=window.FBX&&FBX.ROOM?FBX.joinUrl():location.href;
 
 /* ========= game content: same 6 weeks for everyone ========= */
@@ -155,19 +210,23 @@ const ART={
  bank:'<svg width="90" height="70" viewBox="0 0 90 70"><polygon points="45,6 82,24 8,24" fill="#35d0b8"/><g fill="#7ee0ff"><rect x="16" y="28" width="8" height="26"/><rect x="34" y="28" width="8" height="26"/><rect x="50" y="28" width="8" height="26"/><rect x="66" y="28" width="8" height="26"/></g><rect x="8" y="56" width="74" height="8" fill="#35d0b8"/></svg>',
  cart:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="24" y="6" width="42" height="60" rx="8" fill="#221a3e"/><rect x="28" y="12" width="34" height="44" rx="3" fill="#7ee0ff"/><text x="45" y="40" text-anchor="middle" font-size="13" font-weight="700" fill="#e8414f">-90%</text></svg>',
  wallet:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="12" y="18" width="66" height="42" rx="8" fill="#b28cff"/><rect x="54" y="30" width="26" height="18" rx="5" fill="#8f6ae0"/><circle cx="64" cy="39" r="3" fill="#ffd23f"/><rect x="18" y="10" width="40" height="12" rx="3" fill="#3fd68a"/></svg>',
- game:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="10" y="20" width="70" height="36" rx="18" fill="#b28cff"/><rect x="22" y="34" width="16" height="6" rx="2" fill="#221a3e"/><rect x="27" y="29" width="6" height="16" rx="2" fill="#221a3e"/><circle cx="58" cy="32" r="4" fill="#ffd23f"/><circle cx="66" cy="40" r="4" fill="#ff6f9c"/></svg>'};
+ game:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="10" y="20" width="70" height="36" rx="18" fill="#b28cff"/><rect x="22" y="34" width="16" height="6" rx="2" fill="#221a3e"/><rect x="27" y="29" width="6" height="16" rx="2" fill="#221a3e"/><circle cx="58" cy="32" r="4" fill="#ffd23f"/><circle cx="66" cy="40" r="4" fill="#ff6f9c"/></svg>',
+ lemon:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="14" y="30" width="62" height="30" rx="4" fill="#ffd23f"/><rect x="10" y="22" width="70" height="10" rx="3" fill="#ff9466"/><circle cx="32" cy="16" r="10" fill="#fff36b"/><circle cx="32" cy="16" r="5" fill="#f0d000"/><rect x="50" y="6" width="14" height="18" rx="3" fill="#7ee0ff"/><text x="45" y="51" text-anchor="middle" font-size="12" font-weight="700" fill="#8a5a00">น้ำมะนาว</text></svg>',
+ glasses:'<svg width="90" height="70" viewBox="0 0 90 70"><circle cx="27" cy="38" r="15" fill="#7ee0ff" stroke="#221a3e" stroke-width="4"/><circle cx="63" cy="38" r="15" fill="#7ee0ff" stroke="#221a3e" stroke-width="4"/><path d="M42 36q3-4 6 0" stroke="#221a3e" stroke-width="4" fill="none"/><path d="M58 28l8 10-5 4 6 6" stroke="#e8414f" stroke-width="2.5" fill="none"/></svg>',
+ qr:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="20" y="6" width="50" height="58" rx="6" fill="#fff"/><g fill="#221a3e"><rect x="26" y="12" width="14" height="14"/><rect x="50" y="12" width="14" height="14"/><rect x="26" y="40" width="14" height="14"/><rect x="46" y="38" width="6" height="6"/><rect x="56" y="46" width="8" height="8"/><rect x="48" y="50" width="4" height="4"/></g><rect x="16" y="30" width="58" height="8" rx="2" fill="#e8414f" opacity=".8"/></svg>',
+ phone:'<svg width="90" height="70" viewBox="0 0 90 70"><rect x="28" y="4" width="34" height="62" rx="7" fill="#221a3e"/><rect x="32" y="10" width="26" height="46" rx="3" fill="#7ee0ff"/><path d="M36 18l8 10-6 6 10 14" stroke="#fff" stroke-width="2" fill="none"/><rect x="24" y="2" width="42" height="66" rx="9" fill="none" stroke="#3fd68a" stroke-width="3" stroke-dasharray="6 4"/></svg>'};
 const E=[
 {id:'robot',cat:'want',ti:'หุ่นยนต์ของเล่นรุ่นใหม่',tag:'ของที่อยากได้',cc:'#2f72cf',art:'robot',txt:'เพื่อน ๆ ในห้องมีหุ่นยนต์รุ่นใหม่กันหลายคน ราคา 50 C',
- o:[{t:'ซื้อเลย!',want:50,star:0,why:'ได้ของเล่น แต่เงินในกระเป๋าหายไป 50 C'},{t:'ยังไม่ซื้อ เก็บเงินก่อน',star:1,why:'หุ่นยนต์เป็น "ของที่อยากได้" ไม่ใช่ "ของจำเป็น" รอก่อนได้'}],
+ o:[{t:'ซื้อเลย!',want:50,star:0,why:'ได้ของเล่น แต่เงินในกระเป๋าหายไป 50 C'},{t:'ยังไม่ซื้อ เก็บเงินก่อน',star:1,why:'หุ่นยนต์เป็น "ของที่อยากได้" ไม่ใช่ "ของจำเป็น" รอก่อนได้'},{t:'ขอยืมเพื่อนเล่นก่อน',star:1,why:'ได้ลองเล่นโดยไม่ต้องซื้อ บางทีเล่นแล้วอาจไม่อยากได้แล้ว'}],
  tip:'ก่อนซื้อ ถามตัวเองว่า "จำเป็นไหม หรือแค่อยากได้"'},
 {id:'topup',cat:'want',ti:'เพื่อนชวนเติมเกม',tag:'ของที่อยากได้',cc:'#8f6ae0',art:'game',txt:'สกินตัวละครสุดเท่ในเกม ราคา 40 C เพื่อนเติมกันหมดแล้ว',
- o:[{t:'เติมเลย',want:40,star:0,why:'ได้สกินในเกม แต่เงินจริงหายไป 40 C'},{t:'ไม่เติม',star:1,why:'ของในเกมใช้ได้แค่ในเกม เก็บเงินไว้ดีกว่า'}],
+ o:[{t:'เติมเลย',want:40,star:0,why:'ได้สกินในเกม แต่เงินจริงหายไป 40 C'},{t:'ไม่เติม',star:1,why:'ของในเกมใช้ได้แค่ในเกม เก็บเงินไว้ดีกว่า'},{t:'ขอให้พ่อแม่เติมให้',star:0,why:'ไม่เสียเงินตัวเอง แต่ก็ยังเป็นเงินของครอบครัว'}],
  tip:'เงินในเกมคือเงินจริง ใช้แล้วไม่ได้คืน'},
 {id:'promo',cat:'want',ti:'ขนมซื้อ 1 แถม 1',tag:'โปรโมชัน',cc:'#ff6f9c',art:'tag',txt:'ขนมห่อละ 25 C มีโปร 2 ห่อ 40 C แต่วันนี้อยากกินแค่ห่อเดียว',
  o:[{t:'ซื้อโปร 2 ห่อ 40 C',want:40,star:0,why:'ดูเหมือนคุ้ม แต่ซื้อเกินที่ต้องการ จ่ายมากขึ้น 15 C'},{t:'ซื้อห่อเดียว 25 C',want:25,star:1,why:'ซื้อเท่าที่ต้องการ ไม่หลงโปรโมชัน'},{t:'ไม่ซื้อ เก็บเงินไว้',star:1,why:'ขนมไม่ใช่ของจำเป็น ไม่ซื้อก็ได้'}],
  tip:'โปรโมชันคุ้มก็ต่อเมื่อเราต้องใช้ของนั้นจริง ๆ'},
 {id:'book',cat:'need',ti:'สมุดและดินสอหมด',tag:'ของจำเป็น',cc:'#35b5a8',art:'book',txt:'พรุ่งนี้ต้องส่งการบ้าน แต่สมุดกับดินสอหมด ต้องใช้ 40 C',
- o:[{t:'ซื้อ',need:40,star:1,why:'ของจำเป็นต้องซื้อ ใช้เงินแบบนี้คุ้มค่า'},{t:'ไม่ซื้อ จะได้ประหยัด',star:-1,why:'ไม่มีอุปกรณ์ ทำการบ้านไม่ได้ ประหยัดผิดเรื่อง!'}],
+ o:[{t:'ซื้อ',need:40,star:1,why:'ของจำเป็นต้องซื้อ ใช้เงินแบบนี้คุ้มค่า'},{t:'ซื้อชุดลายการ์ตูน 90 C',need:90,star:0,why:'ได้ของที่ต้องใช้ แต่จ่ายแพงเกินจำเป็น'},{t:'ไม่ซื้อ จะได้ประหยัด',star:-1,why:'ไม่มีอุปกรณ์ ทำการบ้านไม่ได้ ประหยัดผิดเรื่อง!'}],
  tip:'ประหยัดไม่ได้แปลว่าไม่ซื้ออะไรเลย ของจำเป็นต้องซื้อ'},
 {id:'shoe',cat:'need',ti:'รองเท้าพละขาด',tag:'ของจำเป็น',cc:'#35b5a8',art:'shoe',txt:'รองเท้าพละขาดใส่ไม่ได้แล้ว ต้องซื้อคู่ใหม่',
  o:[{t:'ซื้อคู่ธรรมดา 60 C',need:60,star:1,why:'ใช้งานได้ดีและราคาเหมาะสม'},{t:'ซื้อคู่แบรนด์ดัง 120 C',need:120,star:0,why:'จำเป็นต้องซื้อจริง แต่เลือกของแพงเกินจำเป็น'},{t:'ไม่ซื้อ',star:-1,why:'ไม่มีรองเท้าเรียนพละ เท้าเจ็บแน่'}],
@@ -176,26 +235,101 @@ const E=[
  o:[{t:'ร้าน A ขวดละ 15 C (รวม 45 C)',need:45,star:0,why:'ซื้อได้ แต่ยังไม่ถูกที่สุด'},{t:'ร้าน B แพ็ก 3 ขวด 36 C',need:36,star:1,why:'คุ้มที่สุด! ตกขวดละ 12 C'},{t:'ร้าน C ขวดละ 14 C แต่ต้องซื้อ 4 ขวด',need:56,star:0,why:'ราคาต่อขวดถูก แต่ต้องซื้อเกินที่ใช้ เลยจ่ายมากที่สุด'}],
  tip:'ดูทั้งราคารวมและราคาต่อชิ้น และซื้อเท่าที่ต้องใช้'},
 {id:'otp',cat:'scam',ti:'มีข้อความแจ้งได้รางวัล!',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',sms:{from:'SMS · GameFree',msg:'ยินดีด้วย! คุณได้เพชรเกมฟรี 9,999 เม็ด กดลิงก์แล้วส่งรหัส OTP จากมือถือคุณแม่มาภายใน 10 นาที'},
- o:[{t:'ส่งรหัสไปเลย',scam:150,star:0,why:'มิจฉาชีพเอารหัสไปโอนเงินออก เสีย 150 C'},{t:'ไม่ส่ง และบอกพ่อแม่',star:2,why:'เก่งมาก! ไม่มีใครแจกของฟรีแล้วขอรหัส OTP'}],
+ o:[{t:'ส่งรหัสไปเลย',scam:150,star:0,why:'มิจฉาชีพเอารหัสไปโอนเงินออก เสีย 150 C'},{t:'กดลิงก์ดูก่อน แต่ไม่ส่งรหัส',scam:50,star:0,why:'ลิงก์ปลอมแอบติดตั้งโปรแกรมขโมยข้อมูล เสีย 50 C'},{t:'ไม่ส่ง และบอกพ่อแม่',star:2,why:'เก่งมาก! ไม่มีใครแจกของฟรีแล้วขอรหัส OTP'}],
  tip:'ห้ามบอกรหัส OTP หรือรหัสผ่านกับใคร ถ้าไม่แน่ใจให้ถามผู้ใหญ่ก่อน'},
 {id:'fakeshop',cat:'scam',ti:'ร้านออนไลน์ลดราคา 90%',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',art:'cart',txt:'เพจขายหูฟังราคา 30 C จากปกติ 300 C ต้องโอนเงินก่อน ไม่มีรีวิว',
- o:[{t:'โอนเงินซื้อเลย',scam:30,star:0,why:'โอนแล้วไม่ได้ของ เพจหายไป เสีย 30 C'},{t:'ไม่ซื้อ ถูกเกินจริง',star:2,why:'ถูกเกินจริง ต้องโอนก่อน และไม่มีรีวิว คือสัญญาณหลอกลวง'}],
+ o:[{t:'โอนเงินซื้อเลย',scam:30,star:0,why:'โอนแล้วไม่ได้ของ เพจหายไป เสีย 30 C'},{t:'ทักถามขอเก็บเงินปลายทาง',star:1,why:'ตรวจสอบก่อนดีแล้ว ร้านไม่ยอมเก็บเงินปลายทาง เลยรู้ว่าน่าสงสัย'},{t:'ไม่ซื้อ ถูกเกินจริง',star:2,why:'ถูกเกินจริง ต้องโอนก่อน และไม่มีรีวิว คือสัญญาณหลอกลวง'}],
  tip:'ของที่ถูกเกินจริงและให้โอนก่อน มักเป็นการหลอกลวง'},
 {id:'bday',cat:'income',ti:'วันเกิด!',tag:'เงินพิเศษ',cc:'#ff6f9c',art:'gift',txt:'คุณป้าให้เงินวันเกิด 200 C จะเอาไปทำอะไรดี',
  o:[{t:'ใส่กระปุกทั้งหมด',gift:200,toP:200,star:1,why:'เงินในกระปุกได้ดอกเบี้ยงอกเงยทุกสัปดาห์'},{t:'ออมครึ่ง ใช้ครึ่ง',gift:200,toP:100,spend:100,star:1,why:'แบ่งออมแบ่งใช้ ได้ทั้งความสุขและเงินเก็บ'},{t:'ใช้ทั้งหมดเลย',gift:200,toP:0,spend:200,star:0,why:'สนุกแป๊บเดียว เงินพิเศษก็หมดไป'}],
  tip:'ได้เงินพิเศษที่ไม่ได้คาดไว้ ลองแบ่งออมก่อนส่วนหนึ่ง'},
 {id:'chores',cat:'income',ti:'ช่วยแม่ล้างรถ',tag:'หารายได้',cc:'#3fd68a',art:'coin',txt:'ช่วยงานบ้านจนเสร็จ แม่ให้ค่าขนมพิเศษ 60 C',
- o:[{t:'ใส่กระปุก',gift:60,toP:60,star:1,why:'เงินที่ได้จากความพยายาม เก็บไว้ให้งอกเงย'},{t:'ซื้อขนมกินเลย',gift:60,toP:0,spend:60,star:0,why:'อร่อยแป๊บเดียว เงินก็หมดไป'}],
+ o:[{t:'ใส่กระปุก',gift:60,toP:60,star:1,why:'เงินที่ได้จากความพยายาม เก็บไว้ให้งอกเงย'},{t:'ออมครึ่ง ใช้ครึ่ง',gift:60,toP:30,spend:30,star:1,why:'แบ่งออมแบ่งใช้ ได้ทั้งความสุขและเงินเก็บ'},{t:'ซื้อขนมกินเลย',gift:60,toP:0,spend:60,star:0,why:'อร่อยแป๊บเดียว เงินก็หมดไป'}],
  tip:'การทำงานช่วยให้มีรายได้เพิ่ม ไม่ต้องรอแค่ค่าขนม'},
 {id:'bank',cat:'save',ti:'ธนาคารโรงเรียนชวนออม',tag:'การออม',cc:'#35d0b8',art:'bank',txt:'ธนาคารโรงเรียนชวนย้ายเงินจากกระเป๋าเข้ากระปุก 50 C',
- o:[{t:'ย้ายเข้ากระปุก 50 C',move:50,star:1,why:'เงินในกระปุกได้ดอกเบี้ย ยิ่งออมเร็วยิ่งงอกเงยมาก'},{t:'ไม่ย้าย',star:0,why:'เงินอยู่ในกระเป๋าไม่ได้ดอกเบี้ย'}],
+ o:[{t:'ย้ายเข้ากระปุก 50 C',move:50,star:1,why:'เงินในกระปุกได้ดอกเบี้ย ยิ่งออมเร็วยิ่งงอกเงยมาก'},{t:'ย้าย 20 C',move:20,star:1,why:'ออมได้บ้าง ทุกเหรียญที่ออมได้ดอกเบี้ย'},{t:'ไม่ย้าย',star:0,why:'เงินอยู่ในกระเป๋าไม่ได้ดอกเบี้ย'}],
  tip:'ออมก่อนใช้ เงินจะงอกเงยตามเวลา'},
 {id:'donate',cat:'kind',ti:'เพื่อนในห้องป่วย',tag:'การแบ่งปัน',cc:'#ec961f',art:'heart',txt:'เพื่อนต้องนอนโรงพยาบาล ห้องชวนกันบริจาคซื้อของไปเยี่ยม',
  o:[{t:'บริจาค 20 C',give:20,star:1,why:'แบ่งปันตามกำลัง ใจดีและยังมีเงินเก็บ'},{t:'บริจาค 60 C',give:60,star:1,why:'ใจดีมาก! แต่อย่าลืมเหลือเงินไว้ใช้เองด้วย'},{t:'ไม่บริจาค',star:0,why:'ไม่ผิด แต่การแบ่งปันช่วยให้เพื่อนมีกำลังใจ'}],
  tip:'แบ่งเงินเป็น 3 ส่วน: ใช้จ่าย ออม และแบ่งปัน'},
 {id:'found',cat:'kind',ti:'เจอกระเป๋าสตางค์ตก',tag:'ความซื่อสัตย์',cc:'#b28cff',art:'wallet',txt:'เจอกระเป๋าสตางค์ตกที่สนาม ข้างในมีเงิน 100 C',
- o:[{t:'นำไปคืนครู',star:2,why:'ซื่อสัตย์มาก! เจ้าของได้ของคืน ครูชมหน้าเสาธง'},{t:'เก็บไว้เอง',star:-1,why:'เจ้าของตามหาจนเจอ ต้องคืนเงินและโดนตักเตือน'}],
- tip:'เงินที่ไม่ใช่ของเรา ไม่ควรเก็บไว้เอง'}];
+ o:[{t:'นำไปคืนครู',star:2,why:'ซื่อสัตย์มาก! เจ้าของได้ของคืน ครูชมหน้าเสาธง'},{t:'ประกาศหาเจ้าของในกลุ่มห้อง',star:1,why:'ตั้งใจดี แต่ส่งให้ครูจะปลอดภัยและถึงมือเจ้าของแน่นอนกว่า'},{t:'เก็บไว้เอง',star:-1,why:'เจ้าของตามหาจนเจอ ต้องคืนเงินและโดนตักเตือน'}],
+ tip:'เงินที่ไม่ใช่ของเรา ไม่ควรเก็บไว้เอง'},
+{id:'flash',cat:'want',ti:'ไลฟ์สด "เหลือ 3 ชิ้นสุดท้าย!"',tag:'ของที่อยากได้',cc:'#ff6f9c',art:'tag',txt:'แม่ค้าไลฟ์ขายตุ๊กตาราคา 45 C พูดเร็ว ๆ ว่าใกล้หมดแล้ว ต้องรีบกด',
+ o:[{t:'รีบกดซื้อ กลัวหมด',want:45,star:0,why:'คำว่า "ใกล้หมด" ทำให้รีบตัดสินใจ ทั้งที่ยังไม่ได้คิด'},{t:'เทียบราคาร้านอื่นก่อน เจอ 30 C',want:30,star:1,why:'เทียบราคาก่อนซื้อ ประหยัดไป 15 C'},{t:'รอคิด 1 วัน แล้วไม่ซื้อ',star:1,why:'พอผ่านไป 1 วัน ความอยากลดลง เงินยังอยู่ครบ'}],
+ tip:'ถ้าถูกเร่งให้รีบซื้อ ยิ่งต้องหยุดคิดก่อน'},
+{id:'sub',cat:'want',ti:'แอปดูการ์ตูนแบบสมาชิก',tag:'ค่าใช้จ่ายแฝง',cc:'#8f6ae0',art:'game',txt:'แอปให้สมัครสมาชิก ตัดเงินอัตโนมัติ 60 C ต่อเดือน มีทดลองดูฟรี 7 วัน',
+ o:[{t:'สมัครเลย ตัดเงินอัตโนมัติ',want:60,star:0,why:'ลืมยกเลิก เงินถูกตัดไป 60 C ทั้งที่ดูแค่ไม่กี่ตอน'},{t:'ทดลองฟรี แล้วตั้งเตือนให้ยกเลิก',star:1,why:'ได้ลองดูก่อน และไม่ถูกตัดเงินเพราะยกเลิกทัน'},{t:'ดูช่องฟรีที่ถูกลิขสิทธิ์',star:1,why:'ได้ดูเหมือนกันโดยไม่เสียเงิน'}],
+ tip:'บริการสมาชิกตัดเงินทุกเดือน ระวังลืมยกเลิก'},
+{id:'luckybox',cat:'want',ti:'กล่องสุ่มลุ้นมือถือ',tag:'ของที่อยากได้',cc:'#ec961f',art:'gift',txt:'กล่องสุ่มราคา 50 C โฆษณาว่ามีโอกาสได้มือถือรุ่นใหม่',
+ o:[{t:'ซื้อ 1 กล่อง',want:50,star:0,why:'ได้พวงกุญแจราคา 5 C โอกาสได้ของใหญ่น้อยมาก'},{t:'ไม่ซื้อ',star:1,why:'กล่องสุ่มคล้ายการพนัน คนขายได้กำไร คนซื้อมักขาดทุน'}],
+ tip:'กล่องสุ่มและการลุ้นรางวัล คนจัดได้เปรียบเสมอ'},
+{id:'glasses',cat:'need',ti:'แว่นตาหัก',tag:'ของจำเป็น',cc:'#35b5a8',art:'glasses',txt:'ขาแว่นหัก มองกระดานไม่ชัด ร้านแว่นบอกซ่อมได้',
+ o:[{t:'ซ่อมขาแว่น 40 C',need:40,star:1,why:'ซ่อมได้ก็ไม่ต้องซื้อใหม่ ประหยัดและใช้ได้เหมือนเดิม'},{t:'ซื้อแว่นใหม่ 120 C',need:120,star:0,why:'ได้แว่นใหม่ แต่จ่ายแพงกว่าการซ่อมมาก'},{t:'ใส่แว่นหักต่อไป',star:-1,why:'มองไม่ชัด เรียนไม่รู้เรื่อง สุขภาพตาแย่ลง'}],
+ tip:'ของพังลองซ่อมก่อนซื้อใหม่'},
+{id:'case',cat:'need',ti:'ยืมมือถือแม่เรียนออนไลน์',tag:'ป้องกันไว้ก่อน',cc:'#3fd68a',art:'phone',txt:'ต้องใช้มือถือแม่เรียนออนไลน์ทุกวัน แต่ยังไม่มีเคสกันกระแทก',
+ o:[{t:'ซื้อเคสกันกระแทก 30 C',need:30,star:1,why:'สัปดาห์นั้นมือถือหล่นแต่ไม่เป็นอะไร เคสช่วยไว้!'},{t:'ไม่ซื้อ ระวังเอา',need:80,star:0,why:'มือถือหล่นจอแตก ต้องจ่ายค่าซ่อม 80 C'}],
+ tip:'จ่ายเงินน้อย ๆ ป้องกันไว้ก่อน ดีกว่าจ่ายเยอะตอนเกิดเรื่อง (นี่คือหลักของประกัน)'},
+{id:'lunchbox',cat:'need',ti:'ข้าวเที่ยงวันทัศนศึกษา',tag:'วางแผนใช้จ่าย',cc:'#2f72cf',art:'water',txt:'ไปทัศนศึกษาทั้งวัน ที่งานขายอาหารแพงกว่าปกติ',
+ o:[{t:'เตรียมข้าวกล่องไปเอง 15 C',need:15,star:1,why:'วางแผนล่วงหน้า อิ่มเหมือนกันแต่จ่ายน้อยกว่ามาก'},{t:'ซื้อที่งาน 50 C',need:50,star:0,why:'สะดวก แต่ราคาแพงกว่าปกติเกือบ 4 เท่า'}],
+ tip:'วางแผนล่วงหน้าช่วยประหยัดได้มาก'},
+{id:'pwd',cat:'scam',ti:'เพื่อนในเกมขอรหัสผ่าน',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',sms:{from:'แชตในเกม · ProGamer99',msg:'ส่งรหัสผ่านมาสิ เดี๋ยวพี่ช่วยเล่นเลื่อนระดับให้ฟรี ๆ คืนนี้เลย'},
+ o:[{t:'ส่งรหัสให้',scam:40,star:0,why:'ถูกขโมยบัญชีเกม ไอเทมหายหมด ต้องเติมเงินใหม่ 40 C'},{t:'ไม่ส่ง และเปลี่ยนรหัสผ่าน',star:2,why:'ถูกต้อง! รหัสผ่านเป็นของเราคนเดียว ห้ามบอกใคร'},{t:'ส่งแค่ชื่อผู้ใช้ ไม่ส่งรหัส',star:1,why:'ไม่เสียหาย แต่ไม่ควรคุยต่อกับคนแปลกหน้าที่ขอข้อมูล'}],
+ tip:'คนแปลกหน้าในเกมไม่ช่วยฟรี ถ้าขอรหัสผ่านคือสัญญาณหลอกลวง'},
+{id:'qr',cat:'scam',ti:'QR ที่ตู้กดน้ำ',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',art:'qr',txt:'ตู้กดน้ำมีสติกเกอร์ QR ใหม่แปะทับของเดิม เขียนว่า "สแกนจ่าย 20 C ได้ 2 ขวด"',
+ o:[{t:'สแกนจ่ายเลย',scam:20,star:0,why:'QR ปลอมแปะทับ เงินเข้าบัญชีคนอื่น ไม่ได้น้ำ'},{t:'หยอดเหรียญตามปกติ',need:15,star:2,why:'ช่างสังเกต! สติกเกอร์แปะทับของเดิมคือจุดน่าสงสัย'},{t:'บอกครูหรือเจ้าหน้าที่',star:2,why:'ดีมาก ช่วยให้คนอื่นไม่โดนหลอกด้วย'}],
+ tip:'ก่อนสแกนจ่าย ดูชื่อบัญชีปลายทางทุกครั้ง'},
+{id:'lemon',cat:'income',ti:'ขายน้ำมะนาวงานกีฬาสี',tag:'ทำธุรกิจ',cc:'#3fd68a',art:'lemon',txt:'ครูให้ตั้งร้านขายน้ำมะนาว ต้องลงทุนซื้อมะนาวและแก้วก่อน',
+ o:[{t:'ลงทุน 30 C ทำพอดีคนซื้อ',cost:30,ret:80,star:1,why:'ขายหมด! ได้เงิน 80 C กำไร 50 C'},{t:'ลงทุน 60 C ทำเยอะ ๆ',cost:60,ret:90,star:0,why:'ทำเกินคนซื้อ เหลือทิ้งครึ่งหนึ่ง กำไรแค่ 30 C'},{t:'ไม่ทำ',star:0,why:'ไม่เสี่ยง แต่ก็พลาดโอกาสหารายได้'}],
+ tip:'ทำธุรกิจต้องลงทุนก่อน และประเมินว่าจะขายได้เท่าไร'},
+{id:'sellold',cat:'income',ti:'ของเล่นเก่าไม่ได้เล่นแล้ว',tag:'หารายได้',cc:'#3fd68a',art:'robot',txt:'มีของเล่นที่ไม่ได้เล่นแล้วเต็มกล่อง',
+ o:[{t:'ขายต่อออนไลน์ (กับพ่อแม่) ได้ 40 C',gift:40,toP:40,star:1,why:'ของที่ไม่ใช้กลายเป็นเงินออม'},{t:'บริจาคให้น้อง ๆ',star:1,why:'ไม่ได้เงิน แต่ของได้ไปอยู่กับคนที่ใช้'},{t:'เก็บไว้ในกล่องต่อ',star:0,why:'ของเก่าก็อยู่เฉย ๆ ไม่มีใครได้ประโยชน์'}],
+ tip:'ของที่ไม่ใช้แล้ว ขายหรือส่งต่อได้'},
+{id:'fixed',cat:'save',ti:'บัญชีออมทรัพย์เด็ก',tag:'การออม',cc:'#35d0b8',art:'bank',txt:'ธนาคารจัดโปร ฝาก 50 C เข้ากระปุกสัปดาห์นี้ แถมเพิ่ม 10 C',
+ o:[{t:'ฝาก 50 C รับโบนัส 10 C',move:50,bonus:10,star:1,why:'ได้ทั้งเงินออมและโบนัส'},{t:'ฝาก 20 C',move:20,star:1,why:'ออมได้บ้าง แต่ไม่ถึงเงื่อนไขรับโบนัส'},{t:'ไม่ฝาก',star:0,why:'พลาดโบนัสฟรี 10 C'}],
+ tip:'อ่านเงื่อนไขโปรโมชันการออม บางทีได้เงินเพิ่มฟรี'},
+{id:'friendlunch',cat:'kind',ti:'เพื่อนลืมเงินค่าข้าว',tag:'การให้ยืม',cc:'#ec961f',art:'coin',txt:'เพื่อนสนิทลืมเงินค่าข้าว ขอยืม 30 C บอกจะคืนสัปดาห์หน้า',
+ o:[{t:'ให้ยืม 30 C และจดไว้',lend:30,star:1,why:'ช่วยเพื่อน และจดไว้กันลืม เพื่อนคืนครบสัปดาห์หน้า'},{t:'แบ่งข้าวกินด้วยกัน',star:1,why:'ช่วยเพื่อนได้โดยไม่ต้องยืมเงิน'},{t:'ไม่ช่วย',star:0,why:'ไม่ผิด แต่เพื่อนต้องหิวทั้งบ่าย'}],
+ tip:'ให้ยืมเท่าที่ไม่เดือดร้อน และจดไว้ทุกครั้ง'},
+{id:'bubble',cat:'want',ti:'ชานมไข่มุกหลังเลิกเรียน',tag:'ค่าใช้จ่ายเล็ก ๆ',cc:'#ff6f9c',art:'water',txt:'เพื่อนชวนซื้อชานมแก้วละ 15 C ทุกวันหลังเลิกเรียน สัปดาห์นี้เรียน 5 วัน',
+ o:[{t:'ซื้อทุกวัน 5 แก้ว',want:75,star:0,why:'แก้วละนิดเดียว แต่ 5 วันรวมกันเป็น 75 C!'},{t:'ซื้อแค่วันศุกร์ 1 แก้ว',want:15,star:1,why:'ได้กินของอร่อยและยังเหลือเงินเก็บ'},{t:'ไม่ซื้อ ดื่มน้ำเปล่าจากบ้าน',star:1,why:'ประหยัดได้ 75 C ในสัปดาห์เดียว'}],
+ tip:'ค่าใช้จ่ายเล็ก ๆ ที่จ่ายทุกวัน รวมกันแล้วเป็นเงินก้อนใหญ่'},
+{id:'influencer',cat:'want',ti:'ยูทูบเบอร์รีวิวหูฟัง',tag:'การตลาด',cc:'#8f6ae0',art:'game',txt:'ยูทูบเบอร์ที่ชอบรีวิวหูฟัง 90 C บอกว่า "ต้องมี!" พร้อมลิงก์ให้กดซื้อ',
+ o:[{t:'กดลิงก์ซื้อตามเลย',want:90,star:0,why:'คนรีวิวได้ค่าคอมจากลิงก์ เขาจึงอยากให้เราซื้อ'},{t:'ดูรีวิวหลายที่ เจอรุ่นที่ดีพอกัน 45 C',want:45,star:1,why:'เทียบหลายแหล่งก่อนซื้อ ได้ของดีในราคาครึ่งเดียว'},{t:'หูฟังเดิมยังใช้ได้ ไม่ซื้อ',star:1,why:'ของเดิมยังดีอยู่ ไม่ต้องซื้อใหม่'}],
+ tip:'คนรีวิวบางคนได้เงินเมื่อเราซื้อ ลองดูรีวิวจากหลายแหล่ง'},
+{id:'scratch',cat:'want',ti:'สลากขูดลุ้นโชค',tag:'การพนัน',cc:'#ec961f',art:'tag',txt:'ร้านหน้าโรงเรียนขายสลากขูดใบละ 20 C โอกาสถูก 1 ใน 10 ได้ 100 C',
+ o:[{t:'ซื้อ 1 ใบ ลุ้นเลย',gm:{cost:20,win:100,pr:.1},star:0,whyW:'ถูกรางวัล! แต่ครั้งต่อไปอาจไม่โชคดีแบบนี้ คนส่วนใหญ่เสียเงิน',whyL:'ไม่ถูก เสีย 20 C เหมือนคนส่วนใหญ่ที่ซื้อ'},{t:'ไม่ซื้อ',star:1,why:'ซื้อ 10 ใบใช้เงิน 200 C แต่ถูกแค่ 100 C คนขายได้กำไรเสมอ'}],
+ tip:'ลุ้นโชคมีโอกาสถูกน้อย ยิ่งซื้อบ่อยยิ่งเสียเงิน'},
+{id:'bike',cat:'need',ti:'ยางจักรยานรั่ว',tag:'ของจำเป็น',cc:'#35b5a8',art:'shoe',txt:'ปั่นจักรยานไปโรงเรียนทุกวัน แต่ยางรั่ว ร้านบอกว่าปะได้',
+ o:[{t:'ปะยาง 20 C',need:20,star:1,why:'ซ่อมได้ก็ซ่อม ใช้ได้เหมือนเดิมและประหยัด'},{t:'เปลี่ยนล้อใหม่ 70 C',need:70,star:0,why:'ใช้ได้เหมือนกัน แต่จ่ายแพงกว่าเกือบ 4 เท่า'},{t:'ไม่ซ่อม เดินไปโรงเรียนแทน',star:-1,why:'ไปสายหลายวันจนโดนตักเตือน ของจำเป็นไม่ควรปล่อยไว้'}],
+ tip:'ของจำเป็นที่พัง ลองซ่อมก่อนซื้อใหม่'},
+{id:'umbrella',cat:'need',ti:'หน้าฝนมาแล้ว',tag:'คิดระยะยาว',cc:'#2f72cf',art:'water',txt:'ฝนตกเกือบทุกวัน ต้องเลือกว่าจะกันฝนยังไง',
+ o:[{t:'ซื้อร่มดี ๆ 35 C ใช้ได้ทั้งปี',need:35,star:1,why:'จ่ายครั้งเดียว ใช้ได้นาน คุ้มกว่า'},{t:'ซื้อเสื้อกันฝนใช้ครั้งเดียว ตัวละ 10 C',need:40,star:0,why:'ดูถูกกว่า แต่สัปดาห์เดียวต้องซื้อ 4 ตัว รวม 40 C'},{t:'ไม่ซื้ออะไรเลย',need:30,star:0,why:'เปียกฝนจนเป็นหวัด ต้องซื้อยา 30 C'}],
+ tip:'ของถูกที่ต้องซื้อบ่อย อาจแพงกว่าของดีที่ใช้ได้นาน'},
+{id:'friendhack',cat:'scam',ti:'ญาติทักแชตขอยืมเงิน',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',sms:{from:'แชต · พี่ต้น (ลูกพี่ลูกน้อง)',msg:'น้อง พี่มีเรื่องด่วน โอนให้พี่ 50 บาทก่อนได้ไหม พรุ่งนี้คืน อย่าบอกใครนะ'},
+ o:[{t:'โอนให้เลย',scam:50,star:0,why:'บัญชีพี่ต้นโดนแฮก! คนร้ายเอาเงินไป 50 C'},{t:'โทรหาพี่ต้นโดยตรงก่อน',star:2,why:'พี่ต้นบอกว่าบัญชีโดนแฮก ดีที่โทรถามตัวจริง!'},{t:'ไม่ตอบแชต',star:1,why:'ปลอดภัย แต่ควรบอกพ่อแม่ให้ช่วยเตือนพี่ต้นด้วย'}],
+ tip:'บัญชีเพื่อนหรือญาติโดนแฮกได้ ถ้ามีคนขอเงินทางแชต ให้โทรถามตัวจริงก่อน'},
+{id:'gamecard',cat:'scam',ti:'บัตรเติมเกมครึ่งราคา',tag:'ระวังมิจฉาชีพ',cc:'#e8414f',art:'game',txt:'คนในกลุ่มเกมขายบัตรเติมเงินมูลค่า 100 C เหลือ 50 C ให้โอนก่อนแล้วจะส่งรหัสให้',
+ o:[{t:'โอนซื้อเลย ถูกมาก',scam:50,star:0,why:'โอนแล้วโดนบล็อก ไม่ได้รหัส เสีย 50 C'},{t:'ไม่ซื้อ',star:1,why:'ของถูกเกินจริงจากคนที่ไม่รู้จัก มักเป็นการหลอก'},{t:'ไม่ซื้อ และแจ้งแอดมินกลุ่ม',star:2,why:'ไม่โดนหลอก แถมช่วยเตือนเพื่อนคนอื่นด้วย'}],
+ tip:'ซื้อบัตรเติมเงินจากร้านค้าหรือช่องทางทางการเท่านั้น'},
+{id:'recycle',cat:'income',ti:'เก็บขวดพลาสติกขาย',tag:'หารายได้',cc:'#3fd68a',art:'water',txt:'เก็บขวดพลาสติกจากบ้านไปขายธนาคารขยะของโรงเรียน ได้เงิน 25 C',
+ o:[{t:'ใส่กระปุก',gift:25,toP:25,star:1,why:'ขยะกลายเป็นเงินออม'},{t:'ซื้อขนมฉลองเลย',gift:25,toP:0,spend:25,star:0,why:'ได้เงินมาแล้วหมดไปเลย ไม่เหลือเก็บ'},{t:'ออมครึ่ง ใช้ครึ่ง',gift:25,toP:12,spend:13,star:1,why:'แบ่งออมแบ่งใช้ สมดุลดี'}],
+ tip:'ของเหลือใช้บางอย่างเปลี่ยนเป็นเงินได้'},
+{id:'tutor',cat:'income',ti:'สอนการบ้านน้องข้างบ้าน',tag:'หารายได้',cc:'#3fd68a',art:'book',txt:'น้าข้างบ้านจ้างสอนการบ้านน้อง 3 วัน วันละ 15 C',
+ o:[{t:'รับสอน แล้วเก็บเงินเข้ากระปุก',gift:45,toP:45,star:1,why:'ใช้ความรู้หาเงินได้ และยังเก็บไว้ให้งอกเงย'},{t:'รับสอน แล้วซื้อของเล่น',gift:45,toP:0,spend:45,star:0,why:'ได้เงินจากความรู้ แต่ใช้หมดทันที'},{t:'ไม่รับ อยากเล่นเกมมากกว่า',star:0,why:'พลาดทั้งรายได้และโอกาสฝึกสอน'}],
+ tip:'ความรู้และทักษะช่วยให้มีรายได้'},
+{id:'contest',cat:'income',ti:'ประกวดวาดภาพ',tag:'ลงทุนกับความสามารถ',cc:'#3fd68a',art:'book',txt:'งานประกวดวาดภาพ ค่าสมัคร 10 C รางวัล 80 C คนสมัครเยอะพอสมควร',
+ o:[{t:'สมัคร ตั้งใจวาดเต็มที่',gm:{cost:10,win:80,pr:.4},star:1,whyW:'ได้รางวัล! ความพยายามกลายเป็นเงิน',whyL:'ไม่ได้รางวัล เสียค่าสมัคร 10 C แต่ได้ฝึกฝีมือ'},{t:'ไม่สมัคร',star:0,why:'ไม่เสียเงิน แต่พลาดโอกาส'}],
+ tip:'ลงทุนเล็กน้อยในสิ่งที่เราถนัด มีโอกาสได้ผลตอบแทน แต่ไม่ใช่ทุกครั้ง'},
+{id:'lockjar',cat:'save',ti:'กระปุกล็อกพิเศษ',tag:'การออม',cc:'#35d0b8',art:'bank',txt:'ธนาคารโรงเรียนมีกระปุกล็อก ฝาก 60 C ได้โบนัส 20 C',
+ o:[{t:'ฝาก 60 C รับโบนัส 20 C',move:60,bonus:20,star:1,why:'ออมก้อนใหญ่ได้รางวัลมากกว่า'},{t:'ฝาก 20 C',move:20,star:1,why:'ออมได้บ้าง แต่ไม่ได้โบนัส'},{t:'ไม่ฝาก',star:0,why:'พลาดโบนัส 20 C'}],
+ tip:'ยิ่งออมมากและนาน ยิ่งได้ผลตอบแทนมาก'},
+{id:'flood',cat:'kind',ti:'น้ำท่วมโรงเรียนต่างจังหวัด',tag:'การแบ่งปัน',cc:'#ec961f',art:'heart',txt:'โรงเรียนเปิดรับบริจาคช่วยเพื่อน ๆ ที่โรงเรียนถูกน้ำท่วม',
+ o:[{t:'บริจาค 10 C',give:10,star:1,why:'แบ่งปันตามกำลัง ทุกเหรียญมีความหมาย'},{t:'บริจาค 30 C',give:30,star:1,why:'ใจดีมาก ช่วยได้เยอะ'},{t:'ช่วยทำป้ายชวนคนบริจาค',star:1,why:'การช่วยไม่จำเป็นต้องใช้เงินเสมอ'}],
+ tip:'ช่วยคนอื่นได้ทั้งด้วยเงิน แรง และเวลา'},
+{id:'teachergift',cat:'kind',ti:'ของขวัญวันครู',tag:'วางแผนร่วมกัน',cc:'#ec961f',art:'gift',txt:'เพื่อน 5 คนอยากซื้อกระเช้าให้ครู ราคา 100 C',
+ o:[{t:'หารกัน คนละ 20 C',give:20,star:1,why:'หารกันคนละนิด ได้ของขวัญที่ดี'},{t:'ทำการ์ดขอบคุณด้วยมือ',star:1,why:'ของขวัญจากใจไม่ต้องแพง ครูดีใจมาก'},{t:'ออกเงินเองคนเดียว 100 C',give:100,star:0,why:'ใจดี แต่เกินกำลังตัวเอง'}],
+ tip:'ทำของขวัญร่วมกัน ช่วยให้ไม่หนักกระเป๋าใคร'}];
 const N=6,EID=Object.fromEntries(E.map(e=>[e.id,e]));
 const CATN={want:'ของที่อยากได้',need:'ของจำเป็น',scam:'มิจฉาชีพ',income:'เงินพิเศษ',save:'การออม',kind:'น้ำใจ'};
 const rnd=a=>a[Math.floor(Math.random()*a.length)];
@@ -203,6 +337,9 @@ const shuf=(a,r=Math.random)=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j
 function pickEvs(){const by=c=>E.filter(e=>e.cat===c).map(e=>e.id);const s=[rnd(by('want')),rnd(by('need')),rnd(by('scam')),rnd(by('income'))];
  const rest=shuf(E.map(e=>e.id).filter(id=>!s.includes(id)));for(const id of rest){if(s.length>=N)break;if(EID[id].cat==='scam'&&s.filter(x=>EID[x].cat==='scam').length)continue;s.push(id)}return shuf(s)}
 function seeded(str){let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}return()=>{h=Math.imul(h^h>>>16,2246822507);h=Math.imul(h^h>>>13,3266489909);return((h^=h>>>16)>>>0)/4294967296}}
+const ACTS=[{t:'ช่วยงานบ้าน',d:'ได้ +20 C เข้ากระเป๋า'},{t:'อ่านหนังสือการเงิน',d:'ได้ +1 ดาว (20 คะแนน)'},{t:'ขายของทำมือ',d:'ลงทุน 10 C ลุ้นขายหมดได้ 40 C (โอกาสครึ่งต่อครึ่ง)'},{t:'จดบัญชีรายรับรายจ่าย',d:'ได้คำใบ้ช่วยตัดสินใจเหตุการณ์สัปดาห์นี้'}];
+const sold=(ord,i)=>seeded(ord.join(',')+'|s'+i)()<.5;
+const actW=(a,ord,i)=>a===0?20:a===2?(sold(ord,i)?30:-10):0;
 let LOCALEVS=null;
 function ordFor(uid){const base=S&&Array.isArray(S.evs)&&S.evs.length===N?S.evs:(LOCALEVS=LOCALEVS||pickEvs());return S&&S.mix&&uid?shuf(base,seeded(S.gid+'|'+uid)):base}
 const AVC=['#7ee0ff','#ff9466','#b28cff','#3fd68a','#ffd23f','#ff6f9c','#35d0b8','#f0f0ff'];
@@ -211,10 +348,11 @@ const avOf=s=>alien(AVC[(s&&s.av)||0]);
 
 /* deterministic replay of one player's choices: the teacher recomputes every score from choices */
 function sim(ch,ord){
- ch=Array.isArray(ch)?ch:[];ord=ord||ordFor(null);const R=ord.map(id=>EID[id]);let w=0,p=0,st=0,give=0;const rows=[];
+ ch=Array.isArray(ch)?ch:[];ord=ord||ordFor(null);const R=ord.map(id=>EID[id]);let w=0,p=0,st=0,give=0,due=0;const rows=[];
  for(let i=0;i<R.length;i++){
   const c=ch[i];if(!c||c[0]==null)break;
-  const r={i,w0:w,p0:p};w+=INC-LUNCH;
+  const r={i,w0:w,p0:p};if(due){w+=due;r.back=due;due=0}w+=INC-LUNCH;
+  r.a=c[3];if(r.a===1)st+=1;else if(r.a!=null)w+=actW(r.a,ord,i);if(r.a===2)r.sold=sold(ord,i);
   const s=Math.min(SAVE[c[0]]||0,w);w-=s;p+=s;r.s=s;r.wA=w;r.pA=p;
   if(c[1]==null){r.part=1;rows.push(r);break}
   const o=R[i].o[c[1]]||R[i].o[0];r.o=o;r.oi=c[1];
@@ -223,15 +361,18 @@ function sim(ch,ord){
   if(o.scam){const a=Math.min(w,o.scam);w-=a;r.lost=o.scam;p=Math.max(0,p-(o.scam-a))}
   if(o.gift){p+=o.toP;w+=o.gift-o.toP-(o.spend||0)}
   if(o.give){if(w>=o.give){w-=o.give;give+=o.give}else r.cant=1}
-  if(o.move){if(w>=o.move){w-=o.move;p+=o.move}else r.cant=1}
+  if(o.move){if(w>=o.move){w-=o.move;p+=o.move;if(o.bonus){p+=o.bonus;r.bonus=o.bonus}}else r.cant=1}
+  if(o.cost){if(w>=o.cost){w+=o.ret-o.cost;r.inv=1}else r.cant=1}
+  if(o.lend){if(w>=o.lend){w-=o.lend;due+=o.lend;r.lent=o.lend}else r.cant=1}
+  if(o.gm){if(w>=o.gm.cost){w-=o.gm.cost;r.gw=seeded(ord.join(',')+'|g'+i)()<o.gm.pr;if(r.gw)w+=o.gm.win}else r.cant=1}
   r.id=ord[i];
   st=Math.max(0,st+o.star);
   r.it=Math.round(p*RATE);p+=r.it;r.w=w;r.p=p;r.st=st;r.ack=!!c[2];rows.push(r)}
  const done=rows.length===R.length&&!rows[R.length-1].part&&rows[R.length-1].ack;
  const nDone=rows.filter(r=>!r.part&&r.ack).length;
- return{w,p,st,give,score:w+p+st*20,rows,done,nDone,ord}}
+ return{w,p,st,give,due,score:w+due+p+st*20,rows,done,nDone,ord}}
 function badges(ch,x){const b=[];const pick=id=>{const k=x.ord.indexOf(id);return k>=0&&ch[k]?ch[k][1]:null};
- if(x.w+x.p>=GOAL)b.push('ซื้อยานอวกาศได้!');if(pick('otp')===1||pick('fakeshop')===1)b.push('รู้ทันมิจฉาชีพ');if(pick('water')===1||pick('promo')===1)b.push('นักช้อปฉลาด');if(x.give>0)b.push('ใจดีแบ่งปัน');if(pick('found')===0)b.push('ซื่อสัตย์');if(pick('book')===0||pick('shoe')===0)b.push('แยกของจำเป็นเก่ง');return b}
+ if(x.w+x.p>=GOAL)b.push('ซื้อยานอวกาศได้!');if(pick('otp')===2||pick('fakeshop')>=1||pick('pwd')===1||pick('qr')>=1||pick('friendhack')===1||pick('gamecard')>=1)b.push('รู้ทันมิจฉาชีพ');if(pick('water')===1||pick('promo')===1||pick('flash')>=1||pick('lunchbox')===0)b.push('นักช้อปฉลาด');if(pick('lemon')===0||pick('contest')===0||pick('tutor')===0)b.push('นักธุรกิจน้อย');if(pick('case')===0||pick('glasses')===0)b.push('ป้องกันไว้ก่อน');if(pick('sub')>=1||pick('luckybox')===1||pick('scratch')===1||pick('influencer')>=1||pick('bubble')>=1)b.push('ไม่หลงกลการตลาด');if(x.give>0)b.push('ใจดีแบ่งปัน');if(pick('found')===0)b.push('ซื่อสัตย์');if(pick('book')===0||pick('shoe')===0||pick('bike')===0||pick('umbrella')===0)b.push('แยกของจำเป็นเก่ง');return b}
 
 /* ========= connection ========= */
 let S=null,ROLE='load',db=null,usr=null,ME=null,SEATS={},MY=null,NODOC=false,netNote='',PREV=false,dirty=false;
@@ -260,7 +401,7 @@ function header(){
  if(PREV)x+=`<span class="clock" id="clk">ทดลอง</span>`;
  if(ROLE==='host'&&!PREV)x+=`<button class="btn g s" data-a="howto">วิธีเล่น</button>`;
  if(ROLE==='host'&&PREV)x+=`<button class="btn y s" data-a="unprev">กลับจอครู</button>`;
- h.innerHTML=x}
+ h.innerHTML=SND.btns()+x}
 
 /* ========= teacher ========= */
 function qrSvg(){try{const q=qrcode(0,'M');q.addData(ART_URL);q.make();return q.createSvgTag({cellSize:8,margin:2,scalable:true,alt:'QR code เข้าเกม'})}catch(e){return ''}}
@@ -295,7 +436,7 @@ function sJoin(){
  const av=MY&&MY.av!=null?MY.av:Math.floor(Math.random()*AVC.length);
  if(MY&&MY.gid===S.gid&&MY.n)return `<div class="sg"><div class="panel" style="text-align:center">${alien(AVC[MY.av||0],1)}<h2 style="font-size:28px;margin:8px 0">${esc(MY.n)}</h2><div class="wait" style="justify-content:center"><i></i>รอครูกดเริ่ม…</div><button class="btn g s" data-a="unjoin" style="margin-top:14px">เปลี่ยนชื่อ</button></div>${howH()}</div>`;
  return `<div class="sg"><div class="panel"><h1 style="font-size:32px">ภารกิจ<span style="color:var(--yl)">นักออมอวกาศ</span></h1><p class="lead" style="margin:8px 0 14px">ตั้งชื่อนักบิน แล้วเลือกตัวละคร</p><label>ชื่อเล่น<input type="text" id="jn" maxlength="16" value="${esc(MY&&MY.n||'')}"></label><p style="margin:12px 0 6px">ตัวละคร</p><div class="avs">${AVC.map((c,i)=>`<button class="${i===av?'on':''}" data-a="pickav" data-v="${i}" aria-label="ตัวละครที่ ${i+1}">${alien(c,1)}</button>`).join('')}</div><input type="hidden" id="jav" value="${av}"><button class="btn y" data-a="join" style="width:100%;margin-top:16px;font-size:20px">เข้าเกม</button></div>${howH()}</div>`}
-const howH=()=>`<div class="panel"><h3>วิธีเล่น</h3><ol style="margin:8px 0 0;padding-left:22px;color:var(--mut)"><li>ทุกสัปดาห์ได้ค่าขนม ${INC} C ต้องจ่ายค่าอาหาร ${LUNCH} C</li><li>เลือกว่าจะหยอด<b style="color:var(--ink)">กระปุก</b>เท่าไร เงินในกระปุกได้ดอกเบี้ย 10% ทุกสัปดาห์</li><li>ตัดสินใจเรื่องที่เกิดขึ้น (สุ่มมาใหม่ทุกรอบ) เลือกฉลาดได้ดาว ★</li><li>คะแนน = เงินในกระเป๋า + เงินในกระปุก + ดาว × 20</li><li>เป้าหมาย: มีเงิน ${fmt(GOAL)} พอซื้อยานอวกาศ</li></ol></div>`;
+const howH=()=>`<div class="panel"><h3>วิธีเล่น</h3><ol style="margin:8px 0 0;padding-left:22px;color:var(--mut)"><li>ทุกสัปดาห์ได้ค่าขนม ${INC} C ต้องจ่ายค่าอาหาร ${LUNCH} C</li><li>เลือกกิจกรรมประจำสัปดาห์ 1 อย่าง: ช่วยงานบ้าน อ่านหนังสือ ขายของ หรือจดบัญชี</li><li>เลือกว่าจะหยอด<b style="color:var(--ink)">กระปุก</b>เท่าไร เงินในกระปุกได้ดอกเบี้ย 10% ทุกสัปดาห์</li><li>ตัดสินใจเรื่องที่เกิดขึ้น (สุ่มมาใหม่ทุกรอบ) เลือกฉลาดได้ดาว ★</li><li>คะแนน = เงินในกระเป๋า + เงินในกระปุก + ดาว × 20</li><li>เป้าหมาย: มีเงิน ${fmt(GOAL)} พอซื้อยานอวกาศ</li></ol></div>`;
 function topH(x,s){return `<div class="panel"><div class="me">${alien(AVC[s.av||0])}<b>${esc(s.n)}</b><div class="sc">คะแนน<b>${x.score}</b></div></div><div class="jars"><div>กระเป๋า<b>${fmt(x.w)}</b></div><div>กระปุก<b style="color:var(--gr)">${fmt(x.p)}</b></div><div>ดาว<b class="star">${x.st} ★</b></div></div><div class="goal">เงินซื้อยานอวกาศ ${fmt(x.w+x.p)} / ${fmt(GOAL)}<div class="bar"><i style="width:${Math.min(100,(x.w+x.p)/GOAL*100)}%"></i></div></div></div>`}
 function sPlay(){
  const s=MY,ch=s.ch||[],x=sim(ch,PREV||ROLE==='solo'?ordFor(null):ordFor(ME)),i=x.nDone,last=x.rows[x.rows.length-1],R=x.ord.map(id=>EID[id]);
@@ -303,19 +444,21 @@ function sPlay(){
  if(timeUp()&&!PREV)return h+sEnd(x,s);
  if(x.done)return h+sEnd(x,s);
  const cur=ch[i]||[];const wk=`<div class="wk">${R.map((_,k)=>`<i class="${k<i?'on':k===i?'now':''}"></i>`).join('')}</div>`;
- if(cur[0]==null){
-  const w=x.w+INC-LUNCH;
-  st=`<h2>สัปดาห์ที่ ${i+1}</h2><div class="calc"><div><span>เงินในกระเป๋าเดิม</span><b>${fmt(x.w)}</b></div><div><span>ค่าขนมสัปดาห์นี้</span><b class="pos">+${INC} C</b></div><div><span>ค่าอาหารกลางวัน</span><b class="neg">−${LUNCH} C</b></div><div><span>ตอนนี้มีในกระเป๋า</span><b>${fmt(w)}</b></div></div><p style="margin:10px 0 0;font-weight:600">จะหยอดกระปุกเท่าไร?</p><p class="lead" style="font-size:14px">เงินในกระปุกได้ดอกเบี้ย 10% แต่ของที่อยากได้ต้องจ่ายจากกระเป๋า</p><div class="opts" style="grid-template-columns:repeat(2,minmax(0,1fr))">${SAVE.map((v,k)=>`<button class="btn ${k===2?'y':'g'}" data-a="save" data-v="${k}" ${v>w?'disabled':''}>${v?'หยอด '+v+' C':'ไม่หยอด'}</button>`).join('')}</div>`}
+ if(cur[0]==null&&cur[3]==null){
+  st=`<h2>สัปดาห์ที่ ${i+1}</h2><p style="margin:6px 0 0;font-weight:600">สัปดาห์นี้จะทำอะไรดี?</p><p class="lead" style="font-size:14px">เลือก 1 อย่าง แต่ละอย่างได้ประโยชน์ต่างกัน</p><div class="opts">${ACTS.map((a,k)=>`<button class="btn g" data-a="act" data-v="${k}"><span><b>${a.t}</b><br><small>${a.d}</small></span></button>`).join('')}</div>`}
+ else if(cur[0]==null){
+  const aw=actW(cur[3],x.ord,i),w=x.w+x.due+INC-LUNCH+aw,an=ACTS[cur[3]]||{t:''};
+  st=`<h2>สัปดาห์ที่ ${i+1}</h2><div class="calc"><div><span>เงินในกระเป๋าเดิม</span><b>${fmt(x.w)}</b></div>${x.due?`<div><span>เพื่อนคืนเงินที่ยืม</span><b class="pos">+${fmt(x.due)}</b></div>`:''}<div><span>ค่าขนมสัปดาห์นี้</span><b class="pos">+${INC} C</b></div><div><span>ค่าอาหารกลางวัน</span><b class="neg">−${LUNCH} C</b></div>${cur[3]===0?`<div><span>ช่วยงานบ้าน</span><b class="pos">+20 C</b></div>`:cur[3]===2?`<div><span>ขายของทำมือ ${aw>0?'ขายหมด!':'ขายไม่ออก'}</span><b class="${aw>0?'pos':'neg'}">${aw>0?'+':'−'}${Math.abs(aw)} C</b></div>`:cur[3]===1?`<div><span>อ่านหนังสือการเงิน</span><b class="star">+1 ★</b></div>`:cur[3]===3?`<div><span>จดบัญชีแล้ว</span><b>ได้คำใบ้</b></div>`:''}<div><span>ตอนนี้มีในกระเป๋า</span><b>${fmt(w)}</b></div></div><p style="margin:10px 0 0;font-weight:600">จะหยอดกระปุกเท่าไร?</p><p class="lead" style="font-size:14px">เงินในกระปุกได้ดอกเบี้ย 10% แต่ของที่อยากได้ต้องจ่ายจากกระเป๋า</p><div class="opts" style="grid-template-columns:repeat(2,minmax(0,1fr))">${SAVE.map((v,k)=>`<button class="btn ${k===2?'y':'g'}" data-a="save" data-v="${k}" ${v>w?'disabled':''}>${v?'หยอด '+v+' C':'ไม่หยอด'}</button>`).join('')}</div>`}
  else if(cur[1]==null){
   const q=R[i],w=last.wA,p=last.pA;
-  st=`<div class="card" style="--cc:${q.cc}"><span class="tag">${q.tag}</span><h3>${q.ti}</h3>${q.art?ART[q.art]:''}${q.sms?`<div class="sms"><small>${q.sms.from}</small>${q.sms.msg}</div>`:`<p>${q.txt}</p>`}</div><p class="lead" style="margin:10px 0 0">ในกระเป๋ามี ${fmt(w)} · ในกระปุกมี ${fmt(p)}</p><div class="opts">${q.o.map((o,k)=>{const no=(o.want&&o.want>w)||(o.give&&o.give>w);return `<button class="btn g" data-a="pick" data-v="${k}" ${no?'disabled':''}><span>${o.t}${no?'<br><small>เงินในกระเป๋าไม่พอ</small>':''}</span></button>`}).join('')}</div>`}
+  st=`<div class="card" style="--cc:${q.cc}"><span class="tag">${q.tag}</span><h3>${q.ti}</h3>${q.art?ART[q.art]:''}${q.sms?`<div class="sms"><small>${q.sms.from}</small>${q.sms.msg}</div>`:`<p>${q.txt}</p>`}</div>${last.a===3?`<div class="tip"><b>คำใบ้จากการจดบัญชี:</b> ${q.tip}</div>`:''}<p class="lead" style="margin:10px 0 0">ในกระเป๋ามี ${fmt(w)} · ในกระปุกมี ${fmt(p)}</p><div class="opts">${q.o.map((o,k)=>{const no=(o.want&&o.want>w)||(o.give&&o.give>w)||(o.move&&o.move>w)||(o.cost&&o.cost>w)||(o.lend&&o.lend>w)||(o.gm&&o.gm.cost>w);return `<button class="btn g" data-a="pick" data-v="${k}" ${no?'disabled':''}><span>${o.t}${no?'<br><small>เงินในกระเป๋าไม่พอ</small>':''}</span></button>`}).join('')}</div>`}
  else{
   const q=R[i],o=last.o;
-  st=`<div class="res ${o.star>0?'pos':o.star<0||o.scam?'neg':''}">${o.star>0?'เยี่ยม! ได้ '+'★'.repeat(o.star):o.star<0?'เสียดาว 1 ดวง':o.scam?'โดนหลอกแล้ว!':'เลือกแล้ว'}</div><p style="margin:0 0 6px;font-size:18px">${o.why}</p><div class="calc">${last.broke?`<div><span>เงินในกระเป๋าไม่พอ ต้องแคะกระปุก</span><b class="neg">−${fmt(last.broke)}</b></div>`:''}${o.scam?`<div><span>มิจฉาชีพเอาเงินไป</span><b class="neg">−${fmt(o.scam)}</b></div>`:''}<div><span>ดอกเบี้ยกระปุก 10%</span><b class="pos">+${fmt(last.it)}</b></div></div><div class="tip"><b>รู้ไหม?</b> ${q.tip}</div><button class="btn y" data-a="ack" style="width:100%;margin-top:14px;font-size:20px">${i<R.length-1?'สัปดาห์ต่อไป':'ดูผลของฉัน'}</button>`}
+  st=`<div class="res ${o.star>0?'pos':o.star<0||o.scam?'neg':''}">${o.star>0?'เยี่ยม! ได้ '+'★'.repeat(o.star):o.star<0?'เสียดาว 1 ดวง':o.scam?'โดนหลอกแล้ว!':'เลือกแล้ว'}</div><p style="margin:0 0 6px;font-size:18px">${o.gm?(last.gw?o.whyW:o.whyL):o.why}</p><div class="calc">${last.broke?`<div><span>เงินในกระเป๋าไม่พอ ต้องแคะกระปุก</span><b class="neg">−${fmt(last.broke)}</b></div>`:''}${o.scam?`<div><span>มิจฉาชีพเอาเงินไป</span><b class="neg">−${fmt(o.scam)}</b></div>`:''}${last.inv?`<div><span>ลงทุน</span><b class="neg">−${fmt(o.cost)}</b></div><div><span>ขายได้</span><b class="pos">+${fmt(o.ret)}</b></div>`:''}${o.gm&&!last.cant?`<div><span>จ่ายค่าลุ้น</span><b class="neg">−${fmt(o.gm.cost)}</b></div>${last.gw?`<div><span>ได้รางวัล!</span><b class="pos">+${fmt(o.gm.win)}</b></div>`:''}`:''}${last.bonus?`<div><span>โบนัสจากธนาคาร</span><b class="pos">+${fmt(last.bonus)}</b></div>`:''}${last.lent?`<div><span>ให้เพื่อนยืม (ได้คืนสัปดาห์หน้า)</span><b>−${fmt(last.lent)}</b></div>`:''}<div><span>ดอกเบี้ยกระปุก 10%</span><b class="pos">+${fmt(last.it)}</b></div></div><div class="tip"><b>รู้ไหม?</b> ${q.tip}</div><button class="btn y" data-a="ack" style="width:100%;margin-top:14px;font-size:20px">${i<R.length-1?'สัปดาห์ต่อไป':'ดูผลของฉัน'}</button>`}
  return h+`<div class="panel step">${wk}${st}</div>`}
 function sEnd(x,s){
  const L=ranked(),me=L.findIndex(r=>r.id===ME),b=badges(s.ch||[],x);
- return `<div class="panel" style="text-align:center"><h2 style="font-size:26px">${x.done?'ภารกิจสำเร็จ!':'หมดเวลา!'}</h2><p class="lead" style="margin:6px 0">คะแนนของฉัน</p><div class="big">${x.score}</div>${me>=0&&!PREV?`<p style="font-size:20px;margin:10px 0 0">อันดับ <b class="star" style="font-size:30px">${me+1}</b> จาก ${L.length} คน</p>`:''}<div class="calc" style="text-align:start;margin-top:12px"><div><span>เงินในกระเป๋า</span><b>${fmt(x.w)}</b></div><div><span>เงินในกระปุก</span><b>${fmt(x.p)}</b></div><div><span>ดาว ${x.st} × 20</span><b>${x.st*20}</b></div></div><div class="badges" style="justify-content:center">${b.map(t=>`<span>${t}</span>`).join('')}</div>${!x.done?'<p class="lead" style="margin-top:10px">เล่นไม่ทันครบ 6 สัปดาห์ คะแนนนับเท่าที่เล่นได้</p>':''}${PREV?'<button class="btn g" data-a="prevreset" style="margin-top:12px">ลองใหม่</button>':S&&S.scr==='end'?'':'<div class="wait" style="justify-content:center;margin-top:12px"><i></i>รอครูสรุปผล</div>'}</div>`}
+ return `<div class="panel" style="text-align:center"><h2 style="font-size:26px">${x.done?'ภารกิจสำเร็จ!':'หมดเวลา!'}</h2><p class="lead" style="margin:6px 0">คะแนนของฉัน</p><div class="big">${x.score}</div>${me>=0&&!PREV?`<p style="font-size:20px;margin:10px 0 0">อันดับ <b class="star" style="font-size:30px">${me+1}</b> จาก ${L.length} คน</p>`:''}<div class="calc" style="text-align:start;margin-top:12px"><div><span>เงินในกระเป๋า</span><b>${fmt(x.w)}</b></div><div><span>เงินในกระปุก</span><b>${fmt(x.p)}</b></div>${x.due?`<div><span>เงินที่เพื่อนจะคืน</span><b>${fmt(x.due)}</b></div>`:''}<div><span>ดาว ${x.st} × 20</span><b>${x.st*20}</b></div></div><div class="badges" style="justify-content:center">${b.map(t=>`<span>${t}</span>`).join('')}</div>${!x.done?'<p class="lead" style="margin-top:10px">เล่นไม่ทันครบ 6 สัปดาห์ คะแนนนับเท่าที่เล่นได้</p>':''}${PREV?'<button class="btn g" data-a="prevreset" style="margin-top:12px">ลองใหม่</button>':S&&S.scr==='end'?'':'<div class="wait" style="justify-content:center;margin-top:12px"><i></i>รอครูสรุปผล</div>'}</div>`}
 
 /* ========= render ========= */
 function render(){
@@ -329,11 +472,11 @@ function render(){
   else if(S.scr==='lobby'||!MY||MY.gid!==S.gid||!MY.n)h=S.scr==='lobby'?sJoin():`<div class="sg"><div class="panel"><p class="note">เกมรอบนี้เริ่มไปแล้ว รอครูเปิดรอบใหม่ หรือดูอันดับด้านล่าง</p></div></div>`+(S.scr==='end'?summary():'');
   else if(S.scr==='end')h=`<div class="sg">${sPlay()}</div>`+summary();
   else h=`<div class="sg">${sPlay()}</div>`}
- $('#app').innerHTML=(netNote?`<p class="note">${esc(netNote)}</p>`:'')+h}
+ $('#app').innerHTML=(netNote?`<p class="note">${esc(netNote)}</p>`:'')+h;SND.sync()}
 const sJoinSolo=()=>`<div class="sg">${FBX.ok?`<div class="panel"><h1 style="font-size:30px">ภารกิจ<span style="color:var(--yl)">นักออมอวกาศ</span></h1><p class="lead" style="margin:8px 0 14px">เกมการเงิน 10 นาที แข่งกันทั้งห้องจากมือถือของตัวเอง</p><p style="margin:0 0 6px;font-weight:600">นักเรียน: ใส่รหัสห้อง</p><input type="text" id="rc" maxlength="8" placeholder="เช่น K7M2Q" style="text-transform:uppercase" aria-label="รหัสห้อง"><button class="btn y" data-a="joinroom" style="width:100%;margin-top:10px;font-size:20px">เข้าห้อง</button><p style="margin:18px 0 6px;font-weight:600">ครู: สร้างห้องแข่ง</p><button class="btn t" data-a="mkroom" style="width:100%">สร้างห้องใหม่</button></div>`:`<div class="panel"><p class="note">${FBX.why==='sdk'?'โหลดระบบ Firebase ไม่ได้ อินเทอร์เน็ตอาจหลุด หรือเครือข่ายบล็อก gstatic.com ลองเปลี่ยนเน็ตแล้วโหลดหน้าใหม่':FBX.why==='config'?'ยังไม่ได้ตั้งค่า Firebase ในไฟล์ config.js หรือเบราว์เซอร์ยังจำไฟล์เก่าไว้ ลองเปิดในแท็บไม่ระบุตัวตน':FBX.why?'Firebase เริ่มทำงานไม่ได้: '+esc(FBX.why.slice(5))+' ตรวจค่าใน config.js':'เชื่อมต่อห้องแข่งไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วโหลดหน้าใหม่'} จึงเล่นได้แบบคนเดียว</p></div>`}<div class="panel"><p class="note">หรือเล่นคนเดียว (ไม่ได้แข่งกับใคร)</p><label>ชื่อเล่น<input type="text" id="jn" maxlength="16"></label><button class="btn y" data-a="solojoin" style="width:100%;margin-top:12px">เริ่มเล่น</button></div>${howH()}</div>`;
 document.addEventListener('focusout',()=>setTimeout(()=>{if(dirty)render()},0));
 setInterval(()=>{
- const c=$('#clk');if(c&&S&&S.scr==='play'&&!PREV){const l=left();c.textContent=mmss(l);c.classList.toggle('end',l<=30)}
+ const c=$('#clk');if(c&&S&&S.scr==='play'&&!PREV){const l=left();c.textContent=mmss(l);c.classList.toggle('end',l<=30);SND.second(l)}
  if(ROLE==='host'&&S&&S.scr==='play'){const ps=players();if(left()<=0||(ps.length&&ps.every(([id,s])=>sim(s.ch,ordFor(id)).done))){setS(()=>{S.scr='end'})}}
  if(ROLE==='student'&&S&&S.scr==='play'&&left()<=0&&!window._tu){window._tu=1;render()}
 },500);
@@ -349,7 +492,8 @@ const A={
  reroll(){setS(()=>{S.evs=pickEvs()})},
  mix(){setS(()=>{S.mix=!S.mix})},
  dur(i,v){setS(()=>{S.dur=+v})},
- go(){setS(()=>{S.scr='play';S.startAt=Date.now();S.endAt=Date.now()+S.dur*60000})},
+ snd(i,v){SND.toggle(v);header()},
+ go(){SND.fx('start');setS(()=>{S.scr='play';S.startAt=Date.now();S.endAt=Date.now()+S.dur*60000})},
  plus(){setS(()=>{S.endAt=Math.max(S.endAt,Date.now())+60000})},
  end(){setS(()=>{S.scr='end'})},
  again(){setS(()=>{S.gid=Date.now().toString(36);S.scr='lobby';S.startAt=null;S.endAt=null;S.evs=pickEvs()})},
@@ -361,14 +505,16 @@ const A={
  unprev(){PREV=false;MY=null;render()},
  prevreset(){MY={n:'ครูทดลอง',av:0,ch:[]};LOCALEVS=null;render()},
  pickav(i,v){document.querySelectorAll('.avs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('#jav').value=v},
- join(){const n=val('jn').trim().slice(0,16);if(!n)return toast('ตั้งชื่อก่อนนะ');putSeat({gid:S.gid,n,av:+val('jav')||0,t:Date.now(),ch:[],ft:null})},
+ join(){const n=val('jn').trim().slice(0,16);if(!n)return toast('ตั้งชื่อก่อนนะ');SND.fx('pop');putSeat({gid:S.gid,n,av:+val('jav')||0,t:Date.now(),ch:[],ft:null})},
  unjoin(){MY=Object.assign({},MY,{n:''});render()},
- solojoin(){const n=val('jn').trim().slice(0,16)||'นักบิน';MY={n,av:0,ch:[]};render()},
- save(i,v){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(timeUp()&&!PREV)return;ch[k]=[+v,null,0];putSeat({ch})},
- pick(i,v){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(timeUp()&&!PREV)return;if(!ch[k])return;ch[k][1]=+v;putSeat({ch})},
- ack(){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(!ch[k])return;ch[k][2]=1;const p={ch};if(k===N-1)p.ft=Date.now();putSeat(p);scrollTo(0,0)}
+ solojoin(){SND.fx('pop');const n=val('jn').trim().slice(0,16)||'นักบิน';MY={n,av:0,ch:[]};render()},
+ act(i,v){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(timeUp()&&!PREV)return;ch[k]=[null,null,0,+v];SND.fx(+v===1?'star':'pop');putSeat({ch})},
+ save(i,v){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(timeUp()&&!PREV)return;ch[k]=[+v,null,0,ch[k]?ch[k][3]:null];SND.fx(+v?'coin':'tap');putSeat({ch})},
+ pick(i,v){const ch=clone(MY.ch||[]),od=ordFor(PREV?null:ME),k=sim(ch,od).nDone;if(timeUp()&&!PREV)return;if(!ch[k])return;ch[k][1]=+v;const o=EID[od[k]].o[+v];SND.fx(o.star>0?'star':o.star<0||o.scam?'bad':'tap');putSeat({ch})},
+ ack(){const ch=clone(MY.ch||[]),k=sim(ch,ordFor(PREV?null:ME)).nDone;if(!ch[k])return;ch[k][2]=1;const p={ch};SND.fx(k===N-1?'win':'chime');if(k===N-1)p.ft=Date.now();putSeat(p);scrollTo(0,0)}
 };
-document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const f=A[b.dataset.a];if(f)f(+b.dataset.i,b.dataset.v,b,e)});
+document.addEventListener('pointerdown',()=>SND.unlock(),{passive:true});
+document.addEventListener('click',e=>{SND.unlock();const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const f=A[b.dataset.a];if(!{act:1,save:1,pick:1,ack:1,join:1,go:1,snd:1,close:1}[b.dataset.a])SND.fx('tap');if(f)f(+b.dataset.i,b.dataset.v,b,e)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')modal('')});
 
 /* ========= connect ========= */
